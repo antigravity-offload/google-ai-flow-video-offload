@@ -1258,15 +1258,26 @@
           }
         }
 
-        // Channel C: Flow finished generating & rendered new lazy <img> gallery card(s) -> hover/click card to mount <video>
+        // Channel C: Flow finished generating & rendered new lazy <img> gallery card(s) -> hover/click cards to mount <video>
+        // Note: Uploading a first-frame PNG also adds a static image card to the project grid, so iterate through
+        // ALL candidate new cards (not just index 0) until `targetCount` real <video> payloads are extracted!
         if (sawGenerating && !generating && (newCards.length >= targetCount || currentCards.length > baselineCardCount) && elapsed >= 15000) {
           if (!stableIdleSince) stableIdleSince = Date.now();
           if (Date.now() - stableIdleSince >= 2500) {
             job.debug = { ...job.debug, stage: 'revealing_lazy_video_card' };
-            const cardsToReveal = (newCards.length >= targetCount ? newCards : currentCards).slice(0, targetCount);
-            for (const c of cardsToReveal) {
+            const seenCardEls = new Set();
+            const candidates = [...newCards, ...currentCards.slice(0, 6)].filter((c) => {
+              if (!c?.el || seenCardEls.has(c.el)) return false;
+              seenCardEls.add(c.el);
+              return true;
+            });
+            for (const c of candidates) {
+              if (extractedList.length >= targetCount) break;
               const ex = await revealVideoFromCard(c, baselineKeys);
-              if (ex) extractedList.push(ex);
+              if (ex && ex.videoUrl && !baselineKeys.has(normalizeVideoKey(ex.videoUrl))) {
+                baselineKeys.add(normalizeVideoKey(ex.videoUrl));
+                extractedList.push(ex);
+              }
             }
             if (extractedList.length >= targetCount) break;
             stableIdleSince = 0;
@@ -1399,8 +1410,14 @@
             sendResponse({ ok: false, error: 'No gallery cards or videos found on Flow page.' });
             return;
           }
-          const ex = await revealVideoFromCard(cards[0], null);
-          sendResponse({ ok: Boolean(ex), result: ex, error: ex ? undefined : 'Failed to reveal <video> from top card.' });
+          for (const card of cards.slice(0, 6)) {
+            const ex = await revealVideoFromCard(card, null);
+            if (ex && (ex.videoUrl || ex.videoBase64)) {
+              sendResponse({ ok: true, result: ex });
+              return;
+            }
+          }
+          sendResponse({ ok: false, error: 'No <video> found in top gallery cards (only static image cards?).' });
         } catch (err) {
           sendResponse({ ok: false, error: err?.message || String(err) });
         }
