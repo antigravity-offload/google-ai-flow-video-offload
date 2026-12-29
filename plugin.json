@@ -1,0 +1,13 @@
+{
+  "name": "google-ai-flow-video-offload",
+  "displayName": "Google AI Flow Video Offload",
+  "version": "1.0.0",
+  "author": "Ar4shi",
+  "homepage": "https://github.com/antigravity-offload/google-ai-flow-video-offload",
+  "repository": "https://github.com/antigravity-offload/google-ai-flow-video-offload",
+  "description": "Zero-dependency Antigravity plugin + Chrome/Edge MV3 extension + MCP bridge (port 19227) to generate videos via your logged-in Google AI Flow tab (Video / Ingredients or Frames / 16:9 / Omni 1.2 Flash / 720p / 4s / x1) and save MP4 directly to disk.",
+  "suggestedPrompts": [
+    "检查 Google AI Flow 视频外脑状态与当前页面控件",
+    "用 Google AI Flow 生成一段 720p 4秒 16:9 的参考图视频并保存到本地"
+  ]
+}

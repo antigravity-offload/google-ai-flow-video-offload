@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "Google AI Flow Video Offload Bridge",
+  "version": "1.0.0",
+  "description": "Zero-dependency local MCP bridge (port 19227) for generating videos via your logged-in Google AI Flow tab (720p / 4s / 16:9 / Omni 1.2 Flash).",
+  "permissions": [
+    "tabs",
+    "scripting",
+    "storage",
+    "alarms",
+    "downloads"
+  ],
+  "host_permissions": [
+    "https://labs.google/*",
+    "https://flow.google.com/*",
+    "https://storage.googleapis.com/*",
+    "https://*.googleusercontent.com/*",
+    "https://*.gstatic.com/*",
+    "http://127.0.0.1:19227/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://labs.google/fx/*",
+        "https://flow.google.com/*"
+      ],
+      "js": ["content.js"],
+      "css": ["island.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "name": "google-ai-flow-video-offload",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-dependency Antigravity plugin + Chrome/Edge MV3 extension + MCP bridge (port 19227) for Google AI Flow video generation."
+}

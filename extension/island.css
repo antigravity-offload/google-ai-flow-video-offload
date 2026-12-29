@@ -1,0 +1,76 @@
+#agy-flow-video-island {
+  position: fixed;
+  left: 18px;
+  top: 14px;
+  z-index: 2147483646;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #f1f5f9;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 12px;
+  line-height: 1;
+  backdrop-filter: blur(8px);
+  user-select: none;
+}
+
+#agy-flow-video-island .agy-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #64748b;
+  flex-shrink: 0;
+}
+
+#agy-flow-video-island .agy-dot[data-state="online"] {
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.7);
+}
+
+#agy-flow-video-island .agy-dot[data-state="busy"] {
+  background: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.8);
+}
+
+#agy-flow-video-island .agy-dot[data-state="paused"] {
+  background: #f59e0b;
+}
+
+#agy-flow-video-island .agy-label {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+#agy-flow-video-island .agy-badge {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(168, 85, 247, 0.22);
+  color: #d8b4fe;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+#agy-flow-video-island .agy-status {
+  color: #cbd5e1;
+  font-size: 11px;
+}
+
+#agy-flow-video-island .agy-btn {
+  appearance: none;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+#agy-flow-video-island .agy-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
