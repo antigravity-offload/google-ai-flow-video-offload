@@ -600,6 +600,7 @@
     const initialPreviewSrc = getPreviewImgSrc(initialPicker);
 
     let selected = false;
+    let firstSeenAt = 0;
     while (Date.now() < deadline) {
       const picker = findAssetPickerOverlay();
       if (!picker) {
@@ -633,24 +634,46 @@
       })[0];
 
       if (targetRow) {
+        if (!firstSeenAt) firstSeenAt = Date.now();
         const rowImg = targetRow.querySelector('img');
         const thumbLoaded = Boolean(rowImg && rowImg.complete && rowImg.naturalWidth > 0);
-        if (thumbLoaded) {
+        // Brand-new Flow uploads often show a placeholder SVG icon (no <img>) while still selectable.
+        // Click once thumbnail loads OR after 1.5s of row visibility.
+        if (thumbLoaded || Date.now() - firstSeenAt >= 1500) {
           const clickable =
             targetRow.closest('button, [role="option"], [role="listitem"], li') || targetRow;
           clickable.click();
-          await sleep(450);
-          const nowPreviewSrc = getPreviewImgSrc(findAssetPickerOverlay());
-          // Confirm selection took effect (preview changed from old asset, OR preview already shows an image matching our row)
-          if (!initialPreviewSrc || nowPreviewSrc !== initialPreviewSrc || rowImg.src === nowPreviewSrc) {
+          await sleep(600);
+          const curPicker = findAssetPickerOverlay();
+          if (!curPicker) return { autoClosed: true, confirmed: true };
+          const nowPreviewSrc = getPreviewImgSrc(curPicker);
+          const confirmBtnReady = queryAll('button', curPicker)
+            .filter(isVisible)
+            .some(
+              (b) =>
+                /^(添加到提示|添加至提示|使用|add\s*to\s*prompt|add\s*to\s*scene|use\s*as|confirm|apply)/i.test(
+                  getCleanText(b),
+                ) &&
+                !b.disabled &&
+                b.getAttribute('aria-disabled') !== 'true',
+            );
+          if (
+            !initialPreviewSrc ||
+            (nowPreviewSrc && nowPreviewSrc !== initialPreviewSrc) ||
+            (rowImg && rowImg.src === nowPreviewSrc) ||
+            (confirmBtnReady && Date.now() - firstSeenAt >= 3000)
+          ) {
             selected = true;
             break;
           }
           // Retry clicking the inner row directly if outer container didn't handle click
           targetRow.click();
-          await sleep(450);
-          selected = true;
-          break;
+          await sleep(500);
+          const retryPreviewSrc = getPreviewImgSrc(findAssetPickerOverlay());
+          if (retryPreviewSrc && retryPreviewSrc !== initialPreviewSrc) {
+            selected = true;
+            break;
+          }
         }
       }
       await sleep(400);
@@ -747,8 +770,8 @@
       }
 
       if (res.injected) {
-        const confirmRes = await selectUploadedAssetAndConfirm(img.name, 25000);
-        const ready = await waitForAttachmentReady(root, beforeThumbs, 10000);
+        const confirmRes = await selectUploadedAssetAndConfirm(img.name, 35000);
+        const ready = await waitForAttachmentReady(root, beforeThumbs, 12000);
         return {
           ok: Boolean(confirmRes.confirmed && ready),
           method: 'main_world_hijack',
@@ -761,7 +784,13 @@
       await sleep(150);
     }
 
-    // Strategy 3: Paste / Drop fallback onto prompt input & composer root
+    // In "frames" mode, never fire global drag-and-drop (it opens Flow's stuck "拖放媒体文件" overlay
+    // and cannot target the Start/End frame slot).
+    if (subMode === 'frames') {
+      return { ok: false, method: 'frames_hijack_failed' };
+    }
+
+    // Strategy 3: Paste / Drop fallback onto prompt input & composer root (ingredients mode only)
     const file = base64ToFile(img);
     const dt = new DataTransfer();
     dt.items.add(file);
@@ -779,7 +808,7 @@
     }
 
     const dropTarget = inputEl || root;
-    for (const type of ['dragenter', 'dragover', 'drop']) {
+    for (const type of ['dragenter', 'dragover', 'drop', 'dragleave', 'dragend']) {
       try {
         dropTarget.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
       } catch {}
