@@ -574,51 +574,82 @@
 
   /**
    * After uploading a file inside Flow's Asset Picker dialog, wait for the newly uploaded
-   * asset row to finish processing (thumbnail ready), select it, and click "添加到提示" (Add to prompt).
+   * asset row to finish processing (thumbnail ready), select the newest matching row,
+   * verify the right-hand preview updated, and click "添加到提示" (Add to prompt).
    */
-  async function selectUploadedAssetAndConfirm(fileName, timeoutMs = 20000) {
-    const stem = String(fileName || '')
+  async function selectUploadedAssetAndConfirm(fileName, timeoutMs = 25000) {
+    const cleanStem = String(fileName || '')
       .replace(/\.[^.]+$/, '')
-      .slice(0, 14)
       .toLowerCase();
+    // Flow ellipsizes long names at ~20-24 chars; match longest reliable prefix + also check top-most row
+    const stemLong = cleanStem.slice(0, 22);
+    const stemShort = cleanStem.slice(0, 12);
     const deadline = Date.now() + timeoutMs;
+
+    const getPreviewImgSrc = (picker) => {
+      if (!picker) return '';
+      const imgs = queryAll('img', picker).filter((img) => {
+        if (!isVisible(img)) return false;
+        const r = img.getBoundingClientRect();
+        return r.width >= 150 && r.height >= 100;
+      });
+      return imgs[0] ? imgs[0].currentSrc || imgs[0].src || '' : '';
+    };
+
+    const initialPicker = findAssetPickerOverlay();
+    const initialPreviewSrc = getPreviewImgSrc(initialPicker);
 
     let selected = false;
     while (Date.now() < deadline) {
       const picker = findAssetPickerOverlay();
       if (!picker) {
-        // Picker auto-closed after upload (some Flow modes auto-attach directly!)
         return { autoClosed: true, confirmed: true };
       }
 
-      // Locate clickable rows/items inside the asset list matching our uploaded IMAGE filename prefix
-      const items = queryAll('button, [role="option"], [role="listitem"], [tabindex="0"], li, div', picker).filter(
+      // Locate clickable rows/items inside the left asset list matching our uploaded IMAGE filename
+      const pickerRect = picker.getBoundingClientRect();
+      const candidates = queryAll('button, [role="option"], [role="listitem"], [tabindex="0"], li, div', picker).filter(
         (el) => {
           if (!isVisible(el)) return false;
           const r = el.getBoundingClientRect();
-          if (r.height < 28 || r.height > 110 || r.width < 80 || r.width > 420) return false;
+          if (r.height < 32 || r.height > 110 || r.width < 110 || r.width > 420) return false;
+          // Must be in the asset list column (left half of picker), not the right preview pane
+          if (r.left > pickerRect.left + pickerRect.width * 0.55) return false;
           const txt = getCleanText(el).toLowerCase();
-          // Reject video rows (e.g. "Female swordsman idle ... 视频") when uploading an image
           if (/(视频|\bvideo\b)/i.test(txt) && !/(图片|\bimage\b)/i.test(txt)) return false;
-          return stem ? txt.includes(stem) : /(图片|image)/i.test(txt);
+          return (stemLong && txt.includes(stemLong)) || (stemShort && txt.includes(stemShort));
         },
       );
 
-      // Pick the innermost matching item (smallest bounding area)
-      const targetRow = items.sort(
-        (a, b) =>
-          a.getBoundingClientRect().width * a.getBoundingClientRect().height -
-          b.getBoundingClientRect().width * b.getBoundingClientRect().height,
-      )[0];
+      // Sort by top position first (Flow "最近/Recent" puts the brand-new upload at the very top!),
+      // then prefer the row container that directly contains an <img> thumbnail.
+      const rowsWithImg = candidates.filter((el) => Boolean(el.querySelector('img')));
+      const pool = rowsWithImg.length > 0 ? rowsWithImg : candidates;
+      const targetRow = pool.sort((a, b) => {
+        const ra = a.getBoundingClientRect();
+        const rb = b.getBoundingClientRect();
+        if (Math.abs(ra.top - rb.top) > 12) return ra.top - rb.top;
+        return ra.width * ra.height - rb.width * rb.height;
+      })[0];
 
       if (targetRow) {
-        // Wait until the row has a loaded thumbnail <img> (upload finished) before selecting
         const rowImg = targetRow.querySelector('img');
         const thumbLoaded = Boolean(rowImg && rowImg.complete && rowImg.naturalWidth > 0);
-        if (thumbLoaded || Date.now() > deadline - 5000) {
-          targetRow.click();
-          selected = true;
+        if (thumbLoaded) {
+          const clickable =
+            targetRow.closest('button, [role="option"], [role="listitem"], li') || targetRow;
+          clickable.click();
           await sleep(450);
+          const nowPreviewSrc = getPreviewImgSrc(findAssetPickerOverlay());
+          // Confirm selection took effect (preview changed from old asset, OR preview already shows an image matching our row)
+          if (!initialPreviewSrc || nowPreviewSrc !== initialPreviewSrc || rowImg.src === nowPreviewSrc) {
+            selected = true;
+            break;
+          }
+          // Retry clicking the inner row directly if outer container didn't handle click
+          targetRow.click();
+          await sleep(450);
+          selected = true;
           break;
         }
       }
@@ -627,6 +658,11 @@
 
     const picker = findAssetPickerOverlay();
     if (!picker) return { autoClosed: true, confirmed: true };
+    if (!selected) {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      await sleep(200);
+      return { selected: false, confirmed: false, reason: `Uploaded image "${fileName}" thumbnail did not become selectable in Asset Picker.` };
+    }
 
     // Click the primary confirm button ("添加到提示" / "Add to prompt")
     const confirmDeadline = Date.now() + 5000;
@@ -1258,15 +1294,14 @@
           }
         }
 
-        // Channel C: Flow finished generating & rendered new lazy <img> gallery card(s) -> hover/click cards to mount <video>
-        // Note: Uploading a first-frame PNG also adds a static image card to the project grid, so iterate through
-        // ALL candidate new cards (not just index 0) until `targetCount` real <video> payloads are extracted!
-        if (sawGenerating && !generating && (newCards.length >= targetCount || currentCards.length > baselineCardCount) && elapsed >= 15000) {
+        // Channel C: Flow finished generating & rendered new lazy <img> gallery card(s) -> hover/click ONLY brand-new cards!
+        // Never fall back to pre-existing baseline cards (prevents downloading a previous video when baselineKeys was empty).
+        if (sawGenerating && !generating && newCards.length >= targetCount && elapsed >= 15000) {
           if (!stableIdleSince) stableIdleSince = Date.now();
           if (Date.now() - stableIdleSince >= 2500) {
             job.debug = { ...job.debug, stage: 'revealing_lazy_video_card' };
             const seenCardEls = new Set();
-            const candidates = [...newCards, ...currentCards.slice(0, 6)].filter((c) => {
+            const candidates = newCards.filter((c) => {
               if (!c?.el || seenCardEls.has(c.el)) return false;
               seenCardEls.add(c.el);
               return true;
