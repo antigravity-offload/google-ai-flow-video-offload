@@ -1,6 +1,6 @@
 ---
 name: google-ai-flow-video-offload
-description: Generate videos via your logged-in Google AI Flow tab (labs.google/fx/tools/flow or flow.google.com, default Video / Ingredients[素材] / 16:9 / Omni 1.2 Flash / 720p / 4s / x1) using the zero-dependency Chrome/Edge MV3 extension + MCP bridge (port 19227) and save lossless MP4 directly to disk.
+description: Generate videos via your logged-in Google AI Flow tab (labs.google/fx/tools/flow or flow.google.com, default Video / Frames[帧] Start-Frame locked / 16:9 / Omni 1.2 Flash / 720p / 4s / x1) using the zero-dependency Chrome/Edge MV3 extension + MCP bridge (port 19227) and save lossless MP4 directly to disk.
 ---
 
 # Google AI Flow Video Offload
@@ -17,7 +17,7 @@ node "$HOME/.gemini/config/plugins/google-ai-flow-video-offload/scripts/gen.mjs"
 node "$HOME/.gemini/config/plugins/google-ai-flow-video-offload/scripts/gen.mjs" \
   --prompt "..." \
   --outputPath "/abs/out.mp4" \
-  --subMode ingredients \
+  --subMode frames \
   --aspectRatio "16:9" \
   --model "Omni 1.2 Flash" \
   --resolution "720p" \

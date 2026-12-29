@@ -45,7 +45,7 @@ const TOOLS = [
   {
     name: 'generate_video_flow',
     description:
-      'Generate a video via your logged-in Google AI Flow tab (default: Video / Ingredients[素材] / 16:9 / Omni 1.2 Flash / 720p / 4s / x1) and save the lossless MP4 directly to disk.',
+      'Generate a video via your logged-in Google AI Flow tab (default: Video / Frames[帧] Start-Frame locked / 16:9 / Omni 1.2 Flash / 720p / 4s / x1) and save the lossless MP4 directly to disk.',
     inputSchema: {
       $schema: 'http://json-schema.org/draft-07/schema#',
       type: 'object',
@@ -64,9 +64,9 @@ const TOOLS = [
         },
         subMode: {
           type: 'string',
-          enum: ['ingredients', 'frames'],
-          default: 'ingredients',
-          description: 'Video sub-mode: "ingredients" (素材, default) or "frames" (帧 / Start-End frames)',
+          enum: ['frames', 'ingredients'],
+          default: 'frames',
+          description: 'Video sub-mode: "frames" (帧 / Start-Frame locked, default for 100% character fidelity) or "ingredients" (素材)',
         },
         aspectRatio: {
           type: 'string',
@@ -359,7 +359,7 @@ async function executeLocally(toolName, args = {}) {
     const payload = {
       prompt,
       mediaType: 'video',
-      subMode: args.subMode === 'frames' ? 'frames' : 'ingredients',
+      subMode: args.subMode === 'ingredients' ? 'ingredients' : 'frames',
       aspectRatio: args.aspectRatio === '9:16' ? '9:16' : '16:9',
       model: typeof args.model === 'string' && args.model.trim() ? args.model.trim() : 'Omni 1.2 Flash',
       resolution: args.resolution || '720p',

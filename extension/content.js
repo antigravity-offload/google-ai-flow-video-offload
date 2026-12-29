@@ -1063,11 +1063,12 @@
       appliedSettings.mediaType = await clickPopoverOption(popover, /^(视频|Videos?)$/i, 'Video');
       if (!appliedSettings.mediaType.ok) warnings.push(appliedSettings.mediaType.reason);
 
+      const subMode = payload.subMode === 'ingredients' ? 'ingredients' : 'frames';
       const subModeRe =
-        payload.subMode === 'frames'
-          ? /^(帧|Frames?)$/i
-          : /^(素材|Ingredients?|Elements?|Assets?)$/i;
-      appliedSettings.subMode = await clickPopoverOption(popover, subModeRe, payload.subMode || 'ingredients');
+        subMode === 'ingredients'
+          ? /^(素材|Ingredients?|Elements?|Assets?)$/i
+          : /^(帧|Frames?)$/i;
+      appliedSettings.subMode = await clickPopoverOption(popover, subModeRe, subMode);
       if (!appliedSettings.subMode.ok) warnings.push(appliedSettings.subMode.reason);
 
       if (payload.model) {
@@ -1122,7 +1123,7 @@
         }
         appliedSettings.uploads = [];
         for (let i = 0; i < refImages.length; i += 1) {
-          const upRes = await uploadSingleImage(root, inputEl, refImages[i], payload.subMode || 'ingredients', i);
+          const upRes = await uploadSingleImage(root, inputEl, refImages[i], subMode, i);
           appliedSettings.uploads.push({ name: refImages[i].name, role: refImages[i].role, ...upRes });
           if (!upRes.ok || !upRes.thumbnailReady) {
             if (!payload.dryRun) {

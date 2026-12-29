@@ -47,14 +47,14 @@ if (args.status) {
 } else {
   if (!args.prompt || !args.outputPath) {
     console.error(
-      'Usage: node scripts/gen.mjs --status [--probeDom] | --prompt "..." --outputPath "/abs/out.mp4" [--subMode ingredients|frames] [--aspectRatio 16:9] [--model "Omni 1.2 Flash"] [--resolution 720p] [--duration 4] [--count 1] [--maxCredits 30] [--firstFrame "/abs/img.png"] [--lastFrame "/abs/end.png"] [--image "/abs/ref.png"] [--dryRun]',
+      'Usage: node scripts/gen.mjs --status [--probeDom] | --prompt "..." --outputPath "/abs/out.mp4" [--subMode frames|ingredients] [--aspectRatio 16:9] [--model "Omni 1.2 Flash"] [--resolution 720p] [--duration 4] [--count 1] [--maxCredits 30] [--firstFrame "/abs/img.png"] [--lastFrame "/abs/end.png"] [--image "/abs/ref.png"] [--dryRun]',
     );
     process.exit(1);
   }
   toolArgs = {
     prompt: String(args.prompt),
     outputPath: path.resolve(String(args.outputPath)),
-    subMode: args.subMode ? String(args.subMode) : 'ingredients',
+    subMode: args.subMode ? String(args.subMode) : 'frames',
     aspectRatio: args.aspectRatio ? String(args.aspectRatio) : '16:9',
     model: args.model ? String(args.model) : 'Omni 1.2 Flash',
     resolution: args.resolution ? String(args.resolution) : '720p',
