@@ -476,6 +476,38 @@ async function handleHubRequest(action, payload) {
     };
   }
 
+  if (action === 'grab_latest') {
+    const tab = await getOrCreateFlowTab({ createIfMissing: false });
+    if (!tab) throw new Error('No Google AI Flow tab is open.');
+    const res = await sendTabMessageOnce(tab.id, { type: 'GRAB_LATEST_VIDEO' }, 20000);
+    if (!res?.ok || !res.result) {
+      throw new Error(res?.error || 'Failed to grab latest video from Flow page.');
+    }
+    const item = res.result;
+    if (!item.videoBase64 && item.videoUrl && /^https?:\/\//i.test(item.videoUrl)) {
+      try {
+        const dl = await fetchVideoInServiceWorker(item.videoUrl);
+        if (dl) Object.assign(item, dl);
+      } catch (dlErr) {
+        item.downloadError = dlErr?.message || String(dlErr);
+        const pageDl = await sendTabMessageOnce(
+          tab.id,
+          { type: 'FETCH_VIDEO_IN_PAGE', url: item.videoUrl },
+          30000,
+        ).catch(() => null);
+        if (pageDl?.ok && pageDl.videoBase64) {
+          Object.assign(item, {
+            videoBase64: pageDl.videoBase64,
+            mimeType: pageDl.mimeType || 'video/mp4',
+            source: 'page_fetch_fallback',
+          });
+          delete item.downloadError;
+        }
+      }
+    }
+    return item;
+  }
+
   if (action === 'generate_video') {
     if (paused) {
       throw new Error('Google AI Flow automation is currently paused via the in-page control island.');
@@ -532,6 +564,20 @@ async function handleHubRequest(action, payload) {
                     if (dl) Object.assign(v, dl);
                   } catch (dlErr) {
                     v.downloadError = dlErr?.message || String(dlErr);
+                    // Fallback: try fetching inside the Flow page context (shares cookies & CORS if same/allowed origin)
+                    const pageDl = await sendTabMessageOnce(
+                      tab.id,
+                      { type: 'FETCH_VIDEO_IN_PAGE', url: v.videoUrl },
+                      30000,
+                    ).catch(() => null);
+                    if (pageDl?.ok && pageDl.videoBase64) {
+                      Object.assign(v, {
+                        videoBase64: pageDl.videoBase64,
+                        mimeType: pageDl.mimeType || 'video/mp4',
+                        source: 'page_fetch_fallback',
+                      });
+                      delete v.downloadError;
+                    }
                   }
                 }
               }

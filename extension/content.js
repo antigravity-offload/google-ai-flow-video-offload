@@ -4,6 +4,19 @@
 
   const jobs = new Map();
   let activeJobId = null;
+  const tapSeenVideoUrls = [];
+
+  window.addEventListener('message', (evt) => {
+    if (evt.source !== window) return;
+    const d = evt.data;
+    if (!d || d.__agyFlowTap !== true || d.kind !== 'video_urls' || !Array.isArray(d.urls)) return;
+    for (const u of d.urls) {
+      if (typeof u === 'string' && u) {
+        tapSeenVideoUrls.push({ url: u, key: normalizeVideoKey(u), ts: d.ts || Date.now() });
+        if (tapSeenVideoUrls.length > 200) tapSeenVideoUrls.shift();
+      }
+    }
+  });
 
   function sleep(ms) {
     return new Promise((resolve) => {
@@ -463,19 +476,24 @@
   async function clearExistingAttachments(root) {
     const scope = root || findComposerRoot();
     if (!scope) return 0;
+    const searchRoot = scope.parentElement && scope.parentElement !== document.body ? scope.parentElement : scope;
+    const composerRect = scope.getBoundingClientRect();
     let removed = 0;
     for (let pass = 0; pass < 8; pass += 1) {
-      const closeBtns = queryAll('button', scope).filter((b) => {
+      const closeBtns = queryAll('button', searchRoot).filter((b) => {
         if (!isVisible(b)) return false;
+        const r = b.getBoundingClientRect();
+        if (r.bottom < composerRect.top - 140 || r.top > composerRect.bottom + 20) return false;
         const raw = `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''} ${normText(b.textContent)}`;
-        if (!/(remove|delete|close|移除|删除|取消附件)/i.test(raw)) return false;
-        // Must be near an attachment thumbnail / chip, not a top-level dialog button
-        return Boolean(b.closest('[class*="chip"], [class*="attach"], [class*="thumb"], [class*="asset"], [class*="frame"]') || b.parentElement?.querySelector('img'));
+        if (!/(remove|delete|close|移除|删除|取消|×|✕)/i.test(raw)) return false;
+        // Must sit on/next to an attachment thumbnail image, never the main "+" toggle button
+        const parent = b.closest('[class*="chip"], [class*="attach"], [class*="thumb"], [class*="asset"], [class*="frame"]') || b.parentElement;
+        return Boolean(parent && parent.querySelector('img'));
       });
       if (closeBtns.length === 0) break;
       closeBtns[0].click();
       removed += 1;
-      await sleep(200);
+      await sleep(220);
     }
     return removed;
   }
@@ -573,13 +591,15 @@
         return { autoClosed: true, confirmed: true };
       }
 
-      // Locate clickable rows/items inside the asset list matching our uploaded filename prefix
+      // Locate clickable rows/items inside the asset list matching our uploaded IMAGE filename prefix
       const items = queryAll('button, [role="option"], [role="listitem"], [tabindex="0"], li, div', picker).filter(
         (el) => {
           if (!isVisible(el)) return false;
           const r = el.getBoundingClientRect();
           if (r.height < 28 || r.height > 110 || r.width < 80 || r.width > 420) return false;
           const txt = getCleanText(el).toLowerCase();
+          // Reject video rows (e.g. "Female swordsman idle ... 视频") when uploading an image
+          if (/(视频|\bvideo\b)/i.test(txt) && !/(图片|\bimage\b)/i.test(txt)) return false;
           return stem ? txt.includes(stem) : /(图片|image)/i.test(txt);
         },
       );
@@ -592,13 +612,13 @@
       )[0];
 
       if (targetRow) {
-        // Wait until the row has a loaded thumbnail <img> (upload finished) or 8s has passed
+        // Wait until the row has a loaded thumbnail <img> (upload finished) before selecting
         const rowImg = targetRow.querySelector('img');
         const thumbLoaded = Boolean(rowImg && rowImg.complete && rowImg.naturalWidth > 0);
-        if (thumbLoaded || Date.now() > deadline - 8000) {
+        if (thumbLoaded || Date.now() > deadline - 5000) {
           targetRow.click();
           selected = true;
-          await sleep(400);
+          await sleep(450);
           break;
         }
       }
@@ -691,9 +711,14 @@
       }
 
       if (res.injected) {
-        const confirmRes = await selectUploadedAssetAndConfirm(img.name, 20000);
+        const confirmRes = await selectUploadedAssetAndConfirm(img.name, 25000);
         const ready = await waitForAttachmentReady(root, beforeThumbs, 10000);
-        return { ok: true, method: 'main_world_hijack', ...confirmRes, thumbnailReady: ready };
+        return {
+          ok: Boolean(confirmRes.confirmed && ready),
+          method: 'main_world_hijack',
+          ...confirmRes,
+          thumbnailReady: ready,
+        };
       }
       // Close any leftover overlay
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
@@ -788,6 +813,104 @@
       const src = v.currentSrc || v.src || v.querySelector('source')?.src || '';
       return Boolean(src);
     });
+  }
+
+  /**
+   * Flow's project grid lazy-mounts <video> only on hover/click, rendering static <img> cards at rest.
+   * Return visible gallery media cards above the composer sorted top-to-bottom, left-to-right (newest first).
+   */
+  function findGalleryCards() {
+    const composer = findComposerRoot();
+    const composerTop = composer ? composer.getBoundingClientRect().top : window.innerHeight - 100;
+    const imgs = queryAll('img').filter((img) => {
+      if (!isVisible(img)) return false;
+      if (composer && composer.contains(img)) return false;
+      if (img.closest('.cdk-overlay-pane, [role="dialog"], [data-radix-popper-content-wrapper]')) return false;
+      const r = img.getBoundingClientRect();
+      return r.width >= 140 && r.height >= 80 && r.top < composerTop - 20 && r.left >= 40;
+    });
+
+    const cards = [];
+    const seen = new Set();
+    for (const img of imgs) {
+      let card = img.parentElement;
+      for (let d = 0; d < 4 && card && card !== document.body; d += 1) {
+        const cr = card.getBoundingClientRect();
+        if (cr.width >= 150 && cr.width <= window.innerWidth * 0.7 && cr.height >= 90 && cr.height <= window.innerHeight * 0.7) {
+          if (card.querySelector('video') || card.matches('a, button, [role="button"], article, [class*="card"], [class*="tile"], [class*="item"]')) {
+            break;
+          }
+        }
+        card = card.parentElement;
+      }
+      const el = card || img;
+      if (seen.has(el)) continue;
+      seen.add(el);
+      const rect = img.getBoundingClientRect();
+      cards.push({
+        el,
+        img,
+        imgSrc: img.currentSrc || img.src || '',
+        top: Math.round(rect.top),
+        left: Math.round(rect.left),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      });
+    }
+
+    return cards.sort((a, b) => (Math.abs(a.top - b.top) > 30 ? a.top - b.top : a.left - b.left));
+  }
+
+  async function revealVideoFromCard(card, baselineKeys) {
+    if (!card?.el) return null;
+    const target = card.el;
+    const rect = target.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+
+    const pickFreshVideo = () => {
+      const vids = findAllVideos();
+      for (const v of vids) {
+        const src = v.currentSrc || v.src || v.querySelector('source')?.src || '';
+        const key = normalizeVideoKey(src);
+        if (key && (!baselineKeys || !baselineKeys.has(key))) return v;
+      }
+      return vids[0] || null;
+    };
+
+    // 1) Try hover events to trigger Flow's lazy <video> preview mount
+    for (const node of [card.img, target]) {
+      if (!node) continue;
+      for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']) {
+        try {
+          node.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: cx, clientY: cy }));
+        } catch {}
+      }
+    }
+    const hoverDeadline = Date.now() + 2500;
+    while (Date.now() < hoverDeadline) {
+      await sleep(250);
+      const v = pickFreshVideo();
+      if (v) return extractBlobVideoPayload(v);
+    }
+
+    // 2) Click card to open detail/player view (always mounts <video>), extract, then press Escape to return
+    try {
+      (card.img || target).click();
+    } catch {}
+    const clickDeadline = Date.now() + 5000;
+    let payload = null;
+    while (Date.now() < clickDeadline) {
+      await sleep(300);
+      const v = pickFreshVideo();
+      if (v) {
+        payload = await extractBlobVideoPayload(v);
+        break;
+      }
+    }
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+    await sleep(300);
+    return payload;
   }
 
   function findVisibleErrorText() {
@@ -894,6 +1017,20 @@
       quotedCredits: popover ? parseQuotedCredits(popover) : null,
       attachmentThumbs: countAttachmentThumbnails(root),
       existingVideosCount: videos.length,
+      galleryCardsCount: findGalleryCards().length,
+      tapVideoUrlsCount: tapSeenVideoUrls.length,
+      existingVideoHosts: [
+        ...new Set(
+          videos.map((v) => {
+            const s = v.currentSrc || v.src || v.querySelector('source')?.src || '';
+            try {
+              return new URL(s).hostname;
+            } catch {
+              return s.slice(0, 32);
+            }
+          }),
+        ),
+      ],
       activeGenerationIndicators: hasActiveGenerationIndicators(),
     };
   }
@@ -987,8 +1124,13 @@
         for (let i = 0; i < refImages.length; i += 1) {
           const upRes = await uploadSingleImage(root, inputEl, refImages[i], payload.subMode || 'ingredients', i);
           appliedSettings.uploads.push({ name: refImages[i].name, role: refImages[i].role, ...upRes });
-          if (!upRes.ok) {
-            warnings.push(`Upload may have failed for ${refImages[i].name} (method=${upRes.method})`);
+          if (!upRes.ok || !upRes.thumbnailReady) {
+            if (!payload.dryRun) {
+              throw new Error(
+                `UPLOAD_NOT_ATTACHED: Reference image "${refImages[i].name}" did not attach to composer (${JSON.stringify(upRes)}). Aborted before submit to protect credits.`,
+              );
+            }
+            warnings.push(`Upload did not confirm attachment for ${refImages[i].name} (${JSON.stringify(upRes)})`);
           }
         }
       }
@@ -1015,6 +1157,9 @@
       const baselineKeys = new Set(
         findAllVideos().map((v) => normalizeVideoKey(v.currentSrc || v.src || v.querySelector('source')?.src || '')),
       );
+      for (const t of tapSeenVideoUrls) baselineKeys.add(t.key);
+      const baselineCardImgSrcs = new Set(findGalleryCards().map((c) => c.imgSrc).filter(Boolean));
+      const baselineCardCount = findGalleryCards().length;
       const baselineVideoCount = findAllVideos().length;
 
       job.debug = { stage: 'click_submit' };
@@ -1036,13 +1181,14 @@
       submitBtn.click();
       const submitTs = Date.now();
 
-      // Step 6: Wait for confirmation & completion (background-tab safe)
+      // Step 6: Wait for confirmation & completion (background-tab & lazy-card safe)
       const timeoutMs = Number(payload.timeoutMs || 360000);
       const deadline = Date.now() + timeoutMs;
       let sawGenerating = false;
-      let freshVideos = [];
+      let stableIdleSince = 0;
+      const extractedList = [];
 
-      job.debug = { stage: 'waiting_for_video', baselineVideoCount };
+      job.debug = { stage: 'waiting_for_video', baselineVideoCount, baselineCardCount };
       while (Date.now() < deadline) {
         await sleep(1000);
 
@@ -1059,8 +1205,11 @@
           const key = normalizeVideoKey(src);
           return key && !baselineKeys.has(key);
         });
+        const newTapUrls = tapSeenVideoUrls.filter((t) => t.ts >= submitTs && !baselineKeys.has(t.key));
+        const currentCards = findGalleryCards();
+        const newCards = currentCards.filter((c) => c.imgSrc && !baselineCardImgSrcs.has(c.imgSrc));
 
-        if (generating || newVideos.length > 0 || promptNow.length === 0) {
+        if (generating || newVideos.length > 0 || newTapUrls.length > 0 || newCards.length > 0 || promptNow.length === 0) {
           sawGenerating = true;
         }
 
@@ -1071,6 +1220,9 @@
           sawGenerating,
           generating,
           newVideoCount: newVideos.length,
+          newTapUrlCount: newTapUrls.length,
+          newCardCount: newCards.length,
+          galleryCardsCount: currentCards.length,
           elapsedMs: elapsed,
         };
 
@@ -1078,28 +1230,53 @@
           throw new Error('SUBMIT_NO_EFFECT: Flow did not enter generating state within 20s after clicking submit.');
         }
 
+        // Channel A: Direct mounted <video> elements
         const completedNew = newVideos.filter((v) => !isVideoCardStillGenerating(v));
         if (completedNew.length >= targetCount) {
-          // Give Flow 1.2s to settle final src attributes
-          await sleep(1200);
-          freshVideos = completedNew.slice(-targetCount);
+          await sleep(1000);
+          for (const v of completedNew.slice(-targetCount)) {
+            const ex = await extractBlobVideoPayload(v);
+            if (ex) extractedList.push(ex);
+          }
           break;
+        }
+
+        // Channel B: MAIN-world network fetch Tap captured direct MP4 URLs (works even when <video> is lazy-unmounted!)
+        if (!generating && newTapUrls.length >= targetCount && elapsed >= 15000) {
+          const uniq = [];
+          const seen = new Set();
+          for (let i = newTapUrls.length - 1; i >= 0 && uniq.length < targetCount; i -= 1) {
+            if (!seen.has(newTapUrls[i].key)) {
+              seen.add(newTapUrls[i].key);
+              uniq.push({ videoUrl: newTapUrls[i].url, userAgent: navigator.userAgent, source: 'main_tap_url' });
+            }
+          }
+          if (uniq.length >= targetCount) {
+            extractedList.push(...uniq);
+            break;
+          }
+        }
+
+        // Channel C: Flow finished generating & rendered new lazy <img> gallery card(s) -> hover/click card to mount <video>
+        if (sawGenerating && !generating && (newCards.length >= targetCount || currentCards.length > baselineCardCount) && elapsed >= 15000) {
+          if (!stableIdleSince) stableIdleSince = Date.now();
+          if (Date.now() - stableIdleSince >= 2500) {
+            job.debug = { ...job.debug, stage: 'revealing_lazy_video_card' };
+            const cardsToReveal = (newCards.length >= targetCount ? newCards : currentCards).slice(0, targetCount);
+            for (const c of cardsToReveal) {
+              const ex = await revealVideoFromCard(c, baselineKeys);
+              if (ex) extractedList.push(ex);
+            }
+            if (extractedList.length >= targetCount) break;
+            stableIdleSince = 0;
+          }
+        } else {
+          stableIdleSince = 0;
         }
       }
 
-      if (freshVideos.length === 0) {
-        throw new Error(`Timed out waiting for ${targetCount} new Flow video(s) (debug=${JSON.stringify(job.debug)}).`);
-      }
-
-      job.debug = { stage: 'extracting_video', count: freshVideos.length };
-      const extractedList = [];
-      for (const v of freshVideos) {
-        const ex = await extractBlobVideoPayload(v);
-        if (ex) extractedList.push(ex);
-      }
-
       if (extractedList.length === 0) {
-        throw new Error('Failed to extract videoUrl or blob payload from generated <video> element.');
+        throw new Error(`Timed out waiting for ${targetCount} new Flow video(s) (debug=${JSON.stringify(job.debug)}).`);
       }
 
       job.status = 'done';
@@ -1207,6 +1384,53 @@
   // Message Handler
   // ============================================================================
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg.type === 'GRAB_LATEST_VIDEO') {
+      (async () => {
+        try {
+          const cards = findGalleryCards();
+          if (cards.length === 0) {
+            const vids = findAllVideos();
+            if (vids.length > 0) {
+              const ex = await extractBlobVideoPayload(vids[0]);
+              sendResponse({ ok: Boolean(ex), result: ex });
+              return;
+            }
+            sendResponse({ ok: false, error: 'No gallery cards or videos found on Flow page.' });
+            return;
+          }
+          const ex = await revealVideoFromCard(cards[0], null);
+          sendResponse({ ok: Boolean(ex), result: ex, error: ex ? undefined : 'Failed to reveal <video> from top card.' });
+        } catch (err) {
+          sendResponse({ ok: false, error: err?.message || String(err) });
+        }
+      })();
+      return true;
+    }
+
+    if (msg.type === 'FETCH_VIDEO_IN_PAGE' && msg.url) {
+      (async () => {
+        try {
+          const resp = await fetch(msg.url, { credentials: 'include' });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const buf = await resp.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let binary = '';
+          const chunkSize = 0x8000;
+          for (let i = 0; i < bytes.length; i += chunkSize) {
+            binary += String.fromCharCode(...bytes.subarray(i, Math.min(i + chunkSize, bytes.length)));
+          }
+          sendResponse({
+            ok: true,
+            videoBase64: btoa(binary),
+            mimeType: resp.headers.get('content-type') || 'video/mp4',
+          });
+        } catch (err) {
+          sendResponse({ ok: false, error: err?.message || String(err) });
+        }
+      })();
+      return true;
+    }
+
     if (msg.type === 'PING') {
       sendResponse({ ok: true });
       return false;

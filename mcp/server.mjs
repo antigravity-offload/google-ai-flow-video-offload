@@ -340,6 +340,14 @@ async function executeLocally(toolName, args = {}) {
     );
   }
 
+  if (toolName === 'grab_latest_flow_video') {
+    const outputPath = typeof args.outputPath === 'string' ? args.outputPath.trim() : '';
+    if (!outputPath) throw new Error('Missing required parameter: outputPath');
+    const res = await callExtension('grab_latest', {}, 60000);
+    const savedInfo = await saveVideoResults(res, outputPath);
+    return JSON.stringify({ ok: true, ...savedInfo }, null, 2);
+  }
+
   if (toolName === 'generate_video_flow') {
     const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : '';
     const outputPath = typeof args.outputPath === 'string' ? args.outputPath.trim() : '';

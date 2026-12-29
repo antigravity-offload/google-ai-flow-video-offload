@@ -37,6 +37,13 @@ let toolArgs = {};
 if (args.status) {
   toolName = 'get_flow_video_status';
   toolArgs = { probeDom: Boolean(args.probeDom) };
+} else if (args.grabLatest) {
+  if (!args.outputPath) {
+    console.error('Usage: node scripts/gen.mjs --grabLatest --outputPath "/abs/out.mp4"');
+    process.exit(1);
+  }
+  toolName = 'grab_latest_flow_video';
+  toolArgs = { outputPath: path.resolve(String(args.outputPath)) };
 } else {
   if (!args.prompt || !args.outputPath) {
     console.error(
