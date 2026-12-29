@@ -82,7 +82,7 @@
       ...queryAll('[contenteditable="true"][role="textbox"]'),
       ...queryAll('textarea'),
       ...queryAll('[contenteditable="true"]'),
-    ].filter(isVisible);
+    ].filter((el) => isVisible(el) && !el.closest('.cdk-overlay-pane, [role="dialog"], [data-radix-popper-content-wrapper]'));
 
     // Prefer inputs matching Flow's placeholder/aria or positioned in the lower half of the viewport.
     const scored = candidates
@@ -348,55 +348,71 @@
     const slider = popover.querySelector('input[type="range"], [role="slider"]');
     if (!slider) return { ok: false, reason: 'Duration slider not found in settings popover' };
 
-    const readSec = () => {
+    // Always prefer the human-visible duration label ("4 秒" / "4s") as ground truth,
+    // because Flow's underlying <input type="range"> can be 0-based (min=0..12 for 3..15s).
+    const readDisplayedSec = () => {
+      const m = getCleanText(popover).match(/(?:时长|duration)[^\d]{0,20}(\d+)\s*(?:秒|s\b|sec)/i);
+      if (m) return Number(m[1]);
+      const avText = slider.getAttribute('aria-valuetext') || '';
+      const mt = avText.match(/(\d+)/);
+      if (mt) return Number(mt[1]);
       const av = Number(slider.getAttribute('aria-valuenow'));
-      if (Number.isFinite(av) && av > 0) return av;
-      if (slider.tagName === 'INPUT') {
-        const iv = Number(slider.value);
-        if (Number.isFinite(iv) && iv > 0) return iv;
-      }
-      const m = getCleanText(popover).match(/(?:时长|duration)[^\d]{0,16}(\d+)\s*(?:秒|s\b|sec)/i);
-      return m ? Number(m[1]) : NaN;
+      if (Number.isFinite(av) && av >= 3 && av <= 15) return av;
+      return NaN;
     };
 
-    const initial = readSec();
+    const initial = readDisplayedSec();
     if (initial === want) return { ok: true, alreadySet: true, value: want };
 
-    if (slider.tagName === 'INPUT') {
+    const setRawInputValue = (el, val) => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      if (setter) setter.call(slider, String(want));
-      else slider.value = String(want);
-      slider.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-      slider.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-      await sleep(150);
-      const after = readSec();
-      return { ok: after === want || !Number.isFinite(after), value: Number.isFinite(after) ? after : want };
+      if (setter) setter.call(el, String(val));
+      else el.value = String(val);
+      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+    };
+
+    // Branch A: Native <input type="range"> using relative delta from current displayed seconds
+    if (slider.tagName === 'INPUT' && Number.isFinite(initial)) {
+      const curRaw = Number(slider.value);
+      const step = Number(slider.step) || 1;
+      const minRaw = slider.min !== '' ? Number(slider.min) : -Infinity;
+      const maxRaw = slider.max !== '' ? Number(slider.max) : Infinity;
+      if (Number.isFinite(curRaw)) {
+        const nextRaw = Math.min(maxRaw, Math.max(minRaw, curRaw + (want - initial) * step));
+        setRawInputValue(slider, nextRaw);
+        await sleep(160);
+        const after = readDisplayedSec();
+        if (after === want) {
+          return { ok: true, value: after, rawValue: nextRaw };
+        }
+      }
     }
 
-    // Radix / Material role="slider": keyboard stepping loop (DPI/zoom independent)
+    // Branch B: Keyboard ArrowLeft/ArrowRight closed-loop against displayed seconds
     slider.focus?.();
     for (let i = 0; i < 20; i += 1) {
-      const cur = readSec();
+      const cur = readDisplayedSec();
       if (cur === want) return { ok: true, value: cur };
       if (!Number.isFinite(cur)) break;
       const key = cur < want ? 'ArrowRight' : 'ArrowLeft';
       slider.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true }));
       slider.dispatchEvent(new KeyboardEvent('keyup', { key, code: key, bubbles: true }));
-      await sleep(45);
-      const next = readSec();
+      await sleep(60);
+      const next = readDisplayedSec();
       if (next === cur) break;
       if ((cur < want && next > want) || (cur > want && next < want)) {
         return { ok: false, reason: `Duration ${want}s not supported by slider step (got ${next}s)` };
       }
     }
 
-    // Pointer fallback along slider track
-    const min = Number(slider.getAttribute('aria-valuemin') ?? 3);
-    const max = Number(slider.getAttribute('aria-valuemax') ?? 15);
+    // Branch C: Pointer fallback along slider track (mapped to 3..15s)
+    const minSec = 3;
+    const maxSec = 15;
     const track = slider.closest('[data-orientation="horizontal"], mat-slider') || slider.parentElement;
     if (track) {
       const rect = track.getBoundingClientRect();
-      const ratio = Math.min(1, Math.max(0, (want - min) / (max - min || 1)));
+      const ratio = Math.min(1, Math.max(0, (want - minSec) / (maxSec - minSec)));
       const clientX = rect.left + rect.width * ratio;
       const clientY = rect.top + rect.height / 2;
       for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
@@ -412,8 +428,12 @@
         await sleep(30);
       }
     }
-    const finalVal = readSec();
-    return { ok: finalVal === want, value: finalVal };
+    const finalVal = readDisplayedSec();
+    return {
+      ok: finalVal === want,
+      value: finalVal,
+      ...(finalVal !== want ? { reason: `Wanted ${want}s, slider ended at ${finalVal}s` } : {}),
+    };
   }
 
   function parseQuotedCredits(popover) {
@@ -429,10 +449,14 @@
   function countAttachmentThumbnails(root) {
     const scope = root || findComposerRoot();
     if (!scope) return 0;
-    return queryAll('img', scope).filter((img) => {
+    const composerRect = scope.getBoundingClientRect();
+    // Search composer + its immediate parent (some Flow versions render attachment chips right above the input bar).
+    const searchRoot = scope.parentElement && scope.parentElement !== document.body ? scope.parentElement : scope;
+    return queryAll('img', searchRoot).filter((img) => {
       if (!isVisible(img)) return false;
       const r = img.getBoundingClientRect();
-      return r.width >= 20 && r.height >= 20 && img.complete && img.naturalWidth > 0;
+      const nearComposer = r.bottom >= composerRect.top - 140 && r.top <= composerRect.bottom + 20;
+      return nearComposer && r.width >= 18 && r.height >= 18 && img.complete && img.naturalWidth > 0;
     }).length;
   }
 
@@ -492,7 +516,7 @@
     });
   }
 
-  function findUploadButtonInOverlay() {
+  function findAssetPickerOverlay() {
     const overlays = [
       ...queryAll('.cdk-overlay-pane'),
       ...queryAll('[data-radix-popper-content-wrapper]'),
@@ -500,15 +524,120 @@
       ...queryAll('[role="menu"]'),
     ].filter(isVisible);
     for (let i = overlays.length - 1; i >= 0; i -= 1) {
+      const txt = getCleanText(overlays[i]);
+      if (/(上传媒体|添加到提示|搜索资源|upload\s*media|add\s*to\s*prompt|search\s*assets)/i.test(txt)) {
+        return overlays[i];
+      }
+    }
+    return null;
+  }
+
+  function findUploadButtonInOverlay() {
+    const picker = findAssetPickerOverlay();
+    const overlays = picker
+      ? [picker]
+      : [
+          ...queryAll('.cdk-overlay-pane'),
+          ...queryAll('[data-radix-popper-content-wrapper]'),
+          ...queryAll('[role="dialog"]'),
+          ...queryAll('[role="menu"]'),
+        ].filter(isVisible);
+    for (let i = overlays.length - 1; i >= 0; i -= 1) {
       const btns = queryAll('button, [role="menuitem"]', overlays[i]).filter(isVisible);
       const uploadBtn = btns.find((b) =>
-        /(上传|从设备|本地|upload|from\s*device|add\s*media)/i.test(
+        /(上传媒体|上传|从设备|本地|upload\s*media|upload|from\s*device|add\s*media)/i.test(
           `${getCleanText(b)} ${b.getAttribute('aria-label') || ''}`,
         ),
       );
       if (uploadBtn) return uploadBtn;
     }
     return null;
+  }
+
+  /**
+   * After uploading a file inside Flow's Asset Picker dialog, wait for the newly uploaded
+   * asset row to finish processing (thumbnail ready), select it, and click "添加到提示" (Add to prompt).
+   */
+  async function selectUploadedAssetAndConfirm(fileName, timeoutMs = 20000) {
+    const stem = String(fileName || '')
+      .replace(/\.[^.]+$/, '')
+      .slice(0, 14)
+      .toLowerCase();
+    const deadline = Date.now() + timeoutMs;
+
+    let selected = false;
+    while (Date.now() < deadline) {
+      const picker = findAssetPickerOverlay();
+      if (!picker) {
+        // Picker auto-closed after upload (some Flow modes auto-attach directly!)
+        return { autoClosed: true, confirmed: true };
+      }
+
+      // Locate clickable rows/items inside the asset list matching our uploaded filename prefix
+      const items = queryAll('button, [role="option"], [role="listitem"], [tabindex="0"], li, div', picker).filter(
+        (el) => {
+          if (!isVisible(el)) return false;
+          const r = el.getBoundingClientRect();
+          if (r.height < 28 || r.height > 110 || r.width < 80 || r.width > 420) return false;
+          const txt = getCleanText(el).toLowerCase();
+          return stem ? txt.includes(stem) : /(图片|image)/i.test(txt);
+        },
+      );
+
+      // Pick the innermost matching item (smallest bounding area)
+      const targetRow = items.sort(
+        (a, b) =>
+          a.getBoundingClientRect().width * a.getBoundingClientRect().height -
+          b.getBoundingClientRect().width * b.getBoundingClientRect().height,
+      )[0];
+
+      if (targetRow) {
+        // Wait until the row has a loaded thumbnail <img> (upload finished) or 8s has passed
+        const rowImg = targetRow.querySelector('img');
+        const thumbLoaded = Boolean(rowImg && rowImg.complete && rowImg.naturalWidth > 0);
+        if (thumbLoaded || Date.now() > deadline - 8000) {
+          targetRow.click();
+          selected = true;
+          await sleep(400);
+          break;
+        }
+      }
+      await sleep(400);
+    }
+
+    const picker = findAssetPickerOverlay();
+    if (!picker) return { autoClosed: true, confirmed: true };
+
+    // Click the primary confirm button ("添加到提示" / "Add to prompt")
+    const confirmDeadline = Date.now() + 5000;
+    while (Date.now() < confirmDeadline) {
+      const curPicker = findAssetPickerOverlay();
+      if (!curPicker) return { selected, confirmed: true };
+      const confirmBtn = queryAll('button', curPicker)
+        .filter(isVisible)
+        .find((b) =>
+          /^(添加到提示|添加至提示|使用|add\s*to\s*prompt|add\s*to\s*scene|use\s*as|confirm|apply)/i.test(
+            getCleanText(b),
+          ),
+        );
+      if (confirmBtn && !confirmBtn.disabled && confirmBtn.getAttribute('aria-disabled') !== 'true') {
+        confirmBtn.click();
+        await sleep(500);
+        if (!findAssetPickerOverlay()) {
+          return { selected, confirmed: true };
+        }
+        // Close picker if it stayed open to allow multi-select
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+        await sleep(250);
+        return { selected, confirmed: true };
+      }
+      await sleep(250);
+    }
+
+    // Ensure picker is closed so prompt input is never occluded
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+    await sleep(200);
+    return { selected, confirmed: false };
   }
 
   async function uploadSingleImage(root, inputEl, img, subMode, slotIndex) {
@@ -562,8 +691,9 @@
       }
 
       if (res.injected) {
-        const ready = await waitForAttachmentReady(root, beforeThumbs, 15000);
-        return { ok: true, method: 'main_world_hijack', thumbnailReady: ready };
+        const confirmRes = await selectUploadedAssetAndConfirm(img.name, 20000);
+        const ready = await waitForAttachmentReady(root, beforeThumbs, 10000);
+        return { ok: true, method: 'main_world_hijack', ...confirmRes, thumbnailReady: ready };
       }
       // Close any leftover overlay
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
@@ -839,6 +969,12 @@
 
       await closeSettingsPopover(root);
       const pillSummary = getCleanText(findSettingsPill(root));
+      if (payload.duration !== undefined && pillSummary) {
+        const wantDurRe = new RegExp(`\\b${Number(payload.duration)}\\s*(?:秒|s\\b)`, 'i');
+        if (!wantDurRe.test(pillSummary)) {
+          warnings.push(`Settings pill duration mismatch: expected ${payload.duration}s, pill shows "${pillSummary}"`);
+        }
+      }
 
       // Step 3: Upload reference images (if provided)
       const refImages = Array.isArray(payload.referenceImages) ? payload.referenceImages : [];
