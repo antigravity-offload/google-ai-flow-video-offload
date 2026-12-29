@@ -198,8 +198,12 @@ function loadSingleImage(rawPath, role) {
   const ext = path.extname(absPath).toLowerCase();
   const mimeType = EXT_TO_MIME[ext] || 'image/png';
   const data = fs.readFileSync(absPath);
+  // Prepend a short unique tag so Flow's Asset Picker (which ellipsizes long names)
+  // can unambiguously match this exact upload instead of an older file with a shared prefix.
+  const uniqTag = `u${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 4)}`;
+  const rawBase = path.basename(absPath, ext).replace(/[^a-zA-Z0-9_-]/g, '').slice(-14) || 'img';
   return {
-    name: path.basename(absPath),
+    name: `${uniqTag}_${rawBase}${ext || '.png'}`,
     mimeType,
     role,
     base64: data.toString('base64'),

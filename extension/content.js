@@ -581,9 +581,9 @@
     const cleanStem = String(fileName || '')
       .replace(/\.[^.]+$/, '')
       .toLowerCase();
-    // Flow ellipsizes long names at ~20-24 chars; match longest reliable prefix + also check top-most row
-    const stemLong = cleanStem.slice(0, 22);
-    const stemShort = cleanStem.slice(0, 12);
+    // Prefer exact unique upload tag prefix (e.g. "u9k2ab_") when present so we NEVER match an older asset.
+    const uniqMatch = cleanStem.match(/^(u[a-z0-9]{5,7}_)/);
+    const stemMatch = uniqMatch ? uniqMatch[1] : cleanStem.slice(0, 18);
     const deadline = Date.now() + timeoutMs;
 
     const getPreviewImgSrc = (picker) => {
@@ -617,7 +617,7 @@
           if (r.left > pickerRect.left + pickerRect.width * 0.55) return false;
           const txt = getCleanText(el).toLowerCase();
           if (/(视频|\bvideo\b)/i.test(txt) && !/(图片|\bimage\b)/i.test(txt)) return false;
-          return (stemLong && txt.includes(stemLong)) || (stemShort && txt.includes(stemShort));
+          return stemMatch ? txt.includes(stemMatch) : /(图片|image)/i.test(txt);
         },
       );
 
